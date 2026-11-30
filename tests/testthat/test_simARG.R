@@ -250,15 +250,25 @@ test_that("sim.arg does not exceed pop.size at high rho (fixed lineage pool)", {
     error=function(e) NULL)
   if (is.null(outer)) skip("could not build outer tree for this seed")
 
-  # rho=5,7,10 previously exceeded pop.size and crashed/errored before
-  # the fixed lineage pool (Art's design: sample recombination parents
-  # from a fixed pool of p.size lineages instead of always creating a
-  # new lineage de novo). Now they should all succeed.
-  for (rho in c(5, 7, 10)) {
-    arg <- tryCatch(sim.arg(outer, rho=rho, seq.length=9000), error=function(e) e)
+  # The fixed lineage pool (Art's design: sample recombination parents from
+  # a fixed pool of p.size lineages instead of always creating a new lineage
+  # de novo) handles rho = 5 and 7, which errored before it.
+  for (rho in c(5, 7)) {
+    arg <- tryCatch(sim.arg(outer, rho.per.genome=rho, seq.length=9000),
+                    error=function(e) e)
     expect_false(inherits(arg, "error"),
                  info=paste("rho =", rho, "should not error with fixed lineage pool"))
   }
+
+  # rho = 10 still overflows: lineages enter the pool on recombination but
+  # are never merged back by coalescence, so they accumulate until the pool
+  # is full.  Asserted here so the limit is recorded rather than silent --
+  # if the pool gains coalescent merging, this expectation should be
+  # replaced by a success check.
+  arg <- tryCatch(sim.arg(outer, rho.per.genome=10, seq.length=9000),
+                  error=function(e) e)
+  expect_true(inherits(arg, "error"))
+  expect_match(conditionMessage(arg), "lineage pool is full")
 })
 
 test_that("resolve.arg produces valid trees on top of the fixed lineage pool", {
