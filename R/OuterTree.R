@@ -379,6 +379,17 @@ as.phylo.OuterTree <- function(obj) {
   events$time <- as.numeric(events$time)
   
   events <- .filter.firsts(events)  # remove superinfections
+
+  # The root host has no ancestor by construction (it is the single active
+  # host).  A superinfection of the root is kept by .filter.firsts when it is
+  # that host's only incoming transmission, which makes the root its own
+  # ancestor and sends the preorder traversal round a cycle (#192).
+  drop <- which(events$event == "transmission" &
+                !is.na(events$to.host) &
+                events$to.host == root.name)
+  if (length(drop) > 0) {
+    events <- events[-drop, ]
+  }
   events <- .relabel.nodes(events, targets)
   
   # re-order events by preorder traversal (parents before children)
