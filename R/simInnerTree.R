@@ -20,6 +20,9 @@ sim.inner.tree <- function(outer) {
   env <- new.env()  # to instantiate bottleneck/coalescence expressions
   eval(parse(text="require(stats)"), envir=env)
 
+  # how long the index case was infected before its first transmission
+  index.wait <- .draw.index.infection(mod)
+
   # iterate through events in outer tree in reverse time (most recent first)
   events <- outer$get.log()
   events$time <- as.numeric(events$time)
@@ -71,11 +74,20 @@ sim.inner.tree <- function(outer) {
   } else {
     # finish coalescence in last host
     root <- active$get.hosts()[[1]]
+    # The index host's infection time is unknown; draw it from its own
+    # transmission hazard (see .draw.index.infection).  Lineages coalesce
+    # normally in the interval before the last event, and whatever remains
+    # meets at the index infection, which is itself a bottleneck.
+    t.inf    <- e$time - index.wait
     cur.time <- e$time
     while (root$count.pathogens() > 1) {
-      wait.time <- .rcoal(active, mod, envir=env)
-      cur.time <- cur.time - wait.time$dt
+      wait <- .rcoal(active, mod, envir = env)
+      if (all(is.na(wait)) || cur.time - wait$dt < t.inf) break
+      cur.time <- cur.time - wait$dt
       .do.coalescent(root$get.name(), inner, cur.time)
+    }
+    while (root$count.pathogens() > 1) {
+      .do.coalescent(root$get.name(), inner, t.inf)
     }
   }
 
@@ -493,3 +505,52 @@ sim.inner.tree <- function(outer) {
     count <- host$count.pathogens()  # update count
   }
 }
+
+
+#' .draw.index.infection
+#'
+#' The index case is the only host with no ancestor, so the time it became
+#' infected is not in the outer tree.  Its lineages must coalesce at or
+#' after that time: allowing them unbounded pre-epidemic time puts the
+#' genealogy root before the outbreak began, and collapsing them all at the
+#' index host's first transmission asserts it was infected exactly then.
+#' Draw the interval instead, from the host's own transmission hazard --
+#' the wait between being infected and infecting someone else is one
+#' waiting time at that rate.
+#'
+#' Compartments are held at their initial sizes, with the donor compartment
+#' at one, because the index host transmits at the very start of the
+#' epidemic when little depletion has happened.
+#'
+#' Drawn at the start of the simulation rather than at the end, so the value
+#' depends only on the seed and not on how much randomness the rest of the
+#' run has consumed.  Paired runs that differ only in recombination rate
+#' therefore get the same interval, and it cancels when they are compared.
+#'
+#' @param mod:  R6 object of class `Model`
+#' @return numeric, a waiting time; 0 if no transmission rate is defined
+#' @keywords internal
+.draw.index.infection <- function(mod) {
+  sizes.0  <- mod$get.init.sizes()
+  infected <- mod$get.infected()
+  idx <- which(infected & as.numeric(sizes.0) > 0)
+  if (length(idx) == 0) return(0)
+  comp <- names(sizes.0)[idx[1]]
+  env2 <- new.env()
+  eval(parse(text = "require(stats)"), envir = env2)
+  params <- mod$get.parameters()
+  for (k in names(params)) assign(k, params[[k]], envir = env2)
+  for (cn in names(sizes.0)) assign(cn, as.numeric(sizes.0[[cn]]), envir = env2)
+  assign(comp, 1, envir = env2)
+
+  rates <- mod$get.transmission.rates()[, , comp]
+  total <- 0
+  for (expr in as.vector(rates)) {
+    if (is.na(expr) || expr == "0" || expr == "") next
+    val <- try(eval(parse(text = expr), envir = env2), silent = TRUE)
+    if (!inherits(val, "try-error") && is.finite(val)) total <- total + val
+  }
+  if (!is.finite(total) || total <= 0) return(0)
+  rexp(1, total)
+}
+

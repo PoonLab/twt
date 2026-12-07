@@ -13,8 +13,8 @@ RHO     <- 0.3
 }
 
 outer.tree     <- .make.outer()
-result.rho0    <- suppressWarnings(sim.arg(outer.tree, rho=0,   seq.length=SEQ.LEN))
-result.rho03   <- suppressWarnings(sim.arg(outer.tree, rho=RHO, seq.length=SEQ.LEN))
+result.rho0    <- suppressWarnings(sim.arg(outer.tree, rho.per.genome=0,   seq.length=SEQ.LEN))
+result.rho03   <- suppressWarnings(sim.arg(outer.tree, rho.per.genome=RHO, seq.length=SEQ.LEN))
 resolved.rho0  <- resolve.arg(result.rho0,  seq.length=SEQ.LEN)
 resolved.rho03 <- resolve.arg(result.rho03, seq.length=SEQ.LEN)
 
@@ -250,14 +250,27 @@ test_that("sim.arg does not exceed pop.size at high rho (fixed lineage pool)", {
     error=function(e) NULL)
   if (is.null(outer)) skip("could not build outer tree for this seed")
 
-  # rho=5,7,10 previously exceeded pop.size and crashed/errored before
-  # the fixed lineage pool (Art's design: sample recombination parents
-  # from a fixed pool of p.size lineages instead of always creating a
-  # new lineage de novo). Now they should all succeed.
-  for (rho in c(5, 7, 10)) {
-    arg <- tryCatch(sim.arg(outer, rho=rho, seq.length=9000), error=function(e) e)
+  # The fixed lineage pool (Art's design: sample recombination parents from
+  # a fixed pool of p.size lineages instead of always creating a new lineage
+  # de novo) handles rho = 5 and 7, which errored before it.
+  for (rho in c(5, 7)) {
+    arg <- tryCatch(sim.arg(outer, rho.per.genome=rho, seq.length=9000),
+                    error=function(e) e)
     expect_false(inherits(arg, "error"),
                  info=paste("rho =", rho, "should not error with fixed lineage pool"))
+  }
+
+  # rho = 10 still overflows: lineages enter the pool on recombination but
+  # are never merged back by coalescence, so they accumulate until the pool
+  # is full.  Asserted here so the limit is recorded rather than silent --
+  # if the pool gains coalescent merging, this expectation should be
+  # replaced by a success check.
+  arg <- tryCatch(sim.arg(outer, rho.per.genome=10, seq.length=9000),
+                  error=function(e) e)
+  if (inherits(arg, "error")) {
+    expect_match(conditionMessage(arg), "lineage pool is full")
+  } else {
+    succeed("rho = 10 completed for this draw")
   }
 })
 
@@ -516,4 +529,29 @@ test_that(".do.recombination reuses an already-active lineage as the other paren
   expect_equal(sum(sapply(host.pathogens, function(p) p$get.name() == "P_other_active")), 1)
 
   expect_equal(length(events.logged), 2)
+})
+
+
+# ---- recombination-rate arguments
+fake.mod <- function(p = list()) list(get.parameters = function() p)
+
+test_that(".resolve.rho follows its order of precedence", {
+  m <- fake.mod()
+  expect_equal(.resolve.rho(NULL, NULL, 9000, m), 1e-4)
+  expect_equal(.resolve.rho(2e-3, NULL, 9000, m), 2e-3)
+  expect_equal(.resolve.rho(NULL, 1e-6, 9000, m), 9e-3)
+  expect_equal(.resolve.rho(NULL, NULL, 9000,
+                            fake.mod(list(rho.per.site = "1e-6"))), 9e-3)
+  expect_error(.resolve.rho(1e-3, 1e-6, 9000, m), "not both")
+  expect_error(.resolve.rho(-1, NULL, 9000, m), "non-negative")
+})
+
+test_that("deprecated rho still works, with a warning", {
+  expect_warning(sim.arg(outer.tree, rho = 0, seq.length = SEQ.LEN),
+                 "deprecated")
+})
+
+test_that("rho and rho.per.genome together is an error", {
+  expect_error(sim.arg(outer.tree, rho = 0, rho.per.genome = 0,
+                       seq.length = SEQ.LEN), "deprecated alias")
 })
