@@ -146,6 +146,9 @@ sim.arg <- function(outer, rho.per.genome = NULL, seq.length = 9000L,
 
   env <- new.env()
   eval(parse(text = "require(stats)"), envir = env)
+
+  # how long the index case was infected before its first transmission
+  index.wait <- .draw.index.infection(mod)
   breakpoints <- list()  # named list: pathogen name -> breakpoint position
 
   # iterate through outer tree events in reverse time
@@ -210,17 +213,20 @@ sim.arg <- function(outer, rho.per.genome = NULL, seq.length = 9000L,
   count <- active$count.type()
   if (count == 1) {
     root     <- active$get.hosts()[[1]]
-    # Collapse the index host's remaining lineages at the time of the last
-    # event rather than drawing fresh waiting times for each one.  Drawing
-    # them walks cur.time backwards past the start of the simulation: with
-    # bottleneck.size k and a slow within-host coalescent, k-1 exponential
-    # waits at mean 1/(choose(k,2)*rate) are stacked below t=0, which put the
-    # inner-tree root 10-17 years before the index infection for
-    # coalescent.rate 0.1 / bottleneck 5.  The index host has no ancestor, so
-    # its lineages must all meet at or after its own infection time.
+    # The index host's infection time is unknown; draw it from its own
+    # transmission hazard (see .draw.index.infection).  Lineages coalesce
+    # normally in the interval before the last event, and whatever remains
+    # meets at the index infection, which is itself a bottleneck.
+    t.inf    <- e$time - index.wait
     cur.time <- e$time
     while (root$count.pathogens() > 1) {
+      wait <- .rcoal(active, mod, envir = env)
+      if (all(is.na(wait)) || cur.time - wait$dt < t.inf) break
+      cur.time <- cur.time - wait$dt
       .do.coalescent(root$get.name(), inner, cur.time)
+    }
+    while (root$count.pathogens() > 1) {
+      .do.coalescent(root$get.name(), inner, t.inf)
     }
   } else if (count > 1) {
     warning("Multiple (", count, ") hosts remain active at end of simulation.")
